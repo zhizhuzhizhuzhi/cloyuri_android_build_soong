@@ -1,0 +1,8 @@
+{
+  "path": "build/soong",
+  "repository": "cloyuri_android_build_soong",
+  "source_revision": "6744a1af423d663a4ec9b5ab6268acdab1bfa728",
+  "history": "current source snapshot; upstream ancestry is not included",
+  "excluded_files": [],
+  "verified_upstream_test_keys": []
+}

@@ -119,12 +119,17 @@ type AndroidAppImport struct {
 
 	usesLibrary usesLibrary
 
-	installPath android.InstallPath
+	installPath            android.InstallPath
+	splitApkBuiltInstalled []string
 }
 
 type AndroidAppImportProperties struct {
 	// A prebuilt apk to import
 	Apk proptools.Configurable[string] `android:"path,replace_instead_of_append"`
+
+	// Additional APKs installed alongside the base APK without changing their signatures.
+	// Requires preprocessed: true. Split class-loader contexts are not dexpreoptimized.
+	Package_splits []string `android:"path"`
 
 	// The name of a certificate in the default certificate directory or an android_app_certificate
 	// module name in the form ":module". Should be empty if presigned or default_dev_cert is set.
@@ -429,7 +434,21 @@ func (a *AndroidAppImport) generateAndroidBuildActions(ctx android.ModuleContext
 		ctx.ModuleErrorf("One and only one of certficate, presigned (implied by preprocessed), and default_dev_cert properties must be set")
 	}
 
-	// TODO: LOCAL_PACKAGE_SPLITS
+	if len(a.properties.Package_splits) > 0 {
+		if !a.properties.Preprocessed.GetOrDefault(ctx, false) {
+			ctx.PropertyErrorf("package_splits", "requires preprocessed: true")
+			return
+		}
+		if a.properties.Compress_apk.GetOrDefault(ctx, false) {
+			ctx.PropertyErrorf("package_splits", "cannot be combined with compress_apk")
+			return
+		}
+		if !apexInfo.IsForPlatform() {
+			ctx.PropertyErrorf("package_splits", "not supported inside an APEX")
+			return
+		}
+		a.dexpreopter.disableDexpreopt()
+	}
 
 	srcApk := a.prebuilt.SingleSourcePath(ctx)
 	if a.properties.Extract_apk.GetOrDefault(ctx, "") != "" {
@@ -557,6 +576,27 @@ func (a *AndroidAppImport) generateAndroidBuildActions(ctx android.ModuleContext
 		a.installPath = ctx.InstallFile(installDir, apkFilename, a.outputFile)
 		artifactPath := android.PathForModuleSrc(ctx, a.properties.Apk.GetOrDefault(ctx, ""))
 		provenance.GenerateArtifactProvenanceMetaData(ctx, artifactPath, a.installPath)
+		seenNames := map[string]bool{apkFilename: true}
+		for _, split := range android.PathsForModuleSrc(ctx, a.properties.Package_splits) {
+			name := split.Base()
+			if !strings.HasSuffix(name, ".apk") || seenNames[name] {
+				ctx.PropertyErrorf("package_splits", "invalid or duplicate APK filename %q", name)
+				continue
+			}
+			seenNames[name] = true
+			validation := a.validatePresignedApkWithStamp(ctx, split, "splits/"+name+".stamp")
+			output := android.PathForModuleOut(ctx, "splits", name)
+			ctx.Build(pctx, android.BuildParams{
+				Rule:       android.CpRule,
+				Input:      split,
+				Output:     output,
+				Validation: validation,
+			})
+			ctx.InstallFile(installDir, name, output)
+			onDevice := android.InstallPathToOnDevicePath(ctx, installDir) + "/" + name
+			a.splitApkBuiltInstalled = append(a.splitApkBuiltInstalled,
+				output.String()+":"+onDevice)
+		}
 	}
 
 	providePrebuiltInfo(ctx,
@@ -577,7 +617,11 @@ func (a *AndroidAppImport) generateAndroidBuildActions(ctx android.ModuleContext
 }
 
 func (a *AndroidAppImport) validatePresignedApk(ctx android.ModuleContext, srcApk android.Path) android.Path {
-	stamp := android.PathForModuleOut(ctx, "validated-prebuilt", "check.stamp")
+	return a.validatePresignedApkWithStamp(ctx, srcApk, "check.stamp")
+}
+
+func (a *AndroidAppImport) validatePresignedApkWithStamp(ctx android.ModuleContext, srcApk android.Path, stampName string) android.Path {
+	stamp := android.PathForModuleOut(ctx, "validated-prebuilt", stampName)
 	var extraArgs []string
 	if a.Privileged() {
 		extraArgs = append(extraArgs, "--privileged")

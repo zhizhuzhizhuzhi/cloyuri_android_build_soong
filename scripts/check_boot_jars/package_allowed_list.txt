@@ -219,3 +219,18 @@ com\.google\.wear\..*
 # Packages used for display offload in Wear OS
 vendor\.google_clockwork\.displayoffload3
 vendor\.google_clockwork\.displayoffload3\..*
+
+###################################################
+# Optional HONOR HUKS/SOTER and IFAA device boot jars.
+com\.hihonor\.android\.security\.keystore
+com\.hihonor\.security(\..*)?
+com\.tencent\.mm\.security\.keystore(\..*)?
+org\.ifaa\.android\.manager(\..*)?
+com\.hihonor\.android\.os
+com\.hihonor\.hnpanpayservice
+
+# Thin AOSP API adapters used by the unchanged HONOR HUKS APK.
+com\.hihonor\.android\.app
+com\.hihonor\.android\.content
+com\.hihonor\.android\.content\.pm
+com\.hihonor\.android\.widget

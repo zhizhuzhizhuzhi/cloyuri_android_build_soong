@@ -1063,3 +1063,60 @@ func TestAppImportMissingCertificateAllowMissingDependencies(t *testing.T) {
 	}
 	android.AssertStringDoesContain(t, "expected error rule message", fooApk.Args["error"], "missing dependencies: missing_certificate\n")
 }
+
+func TestAndroidAppImport_PreprocessedSplits(t *testing.T) {
+	t.Parallel()
+	result := android.GroupFixturePreparers(
+		prepareForJavaAndroidMkTest,
+		android.FixtureAddTextFile("prebuilts/apk/feature.apk", ""),
+	).RunTestWithBp(t, `
+		android_app_import {
+			name: "foo",
+			apk: "prebuilts/apk/app.apk",
+			package_splits: ["prebuilts/apk/feature.apk"],
+			preprocessed: true,
+			privileged: true,
+			system_ext_specific: true,
+		}
+	`)
+	variant := result.ModuleForTests(t, "foo", "android_common")
+	split := variant.Output("splits/feature.apk")
+	android.AssertStringEquals(t, "split must be copied unchanged", android.CpRule.String(), split.Rule.String())
+	android.AssertStringEquals(t, "original split input", "prebuilts/apk/feature.apk", split.Input.String())
+	if split.Validation == nil {
+		t.Fatal("split must have its own preprocessed APK validation")
+	}
+	validation := variant.Output("validated-prebuilt/splits/feature.apk.stamp")
+	android.AssertStringEquals(t, "split validation input", split.Input.String(), validation.Input.String())
+	if variant.MaybeOutput("signed/feature.apk").Rule != nil || variant.MaybeOutput("zip-aligned/feature.apk").Rule != nil {
+		t.Fatal("preprocessed split must not be signed or aligned")
+	}
+	if variant.MaybeOutput("dexpreopt/foo/oat/arm64/package.odex").Rule != nil {
+		t.Fatal("must not dexpreopt only the base APK of a split package")
+	}
+	info := android.AndroidMkInfoForTest(t, result.TestContext, variant.Module())
+	android.AssertDeepEquals(t, "split must be installed with its base APK",
+		[]string{strings.Replace(split.Output.String(), "out/soong", result.Config.SoongOutDir(), 1) + ":/system_ext/priv-app/foo/feature.apk"},
+		info.PrimaryInfo.EntryMap["LOCAL_SOONG_BUILT_INSTALLED"])
+}
+
+func TestAndroidAppImport_InvalidSplits(t *testing.T) {
+	for _, tc := range []struct{ name, props, splits, error string }{
+		{"notPreprocessed", `presigned: true,`, `["prebuilts/apk/feature.apk"]`, "requires preprocessed"},
+		{"compressed", `preprocessed: true, compress_apk: true,`, `["prebuilts/apk/feature.apk"]`, "cannot be combined with compress_apk"},
+		{"duplicateName", `preprocessed: true,`, `["prebuilts/apk/feature.apk", "other/feature.apk"]`, "invalid or duplicate APK filename"},
+		{"baseCollision", `preprocessed: true,`, `["prebuilts/apk/foo.apk"]`, "invalid or duplicate APK filename"},
+		{"notApk", `preprocessed: true,`, `["prebuilts/apk/feature.txt"]`, "invalid or duplicate APK filename"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			android.GroupFixturePreparers(
+				PrepareForTestWithJavaDefaultModules,
+				android.FixtureAddTextFile("prebuilts/apk/feature.apk", ""),
+				android.FixtureAddTextFile("other/feature.apk", ""),
+				android.FixtureAddTextFile("prebuilts/apk/foo.apk", ""),
+				android.FixtureAddTextFile("prebuilts/apk/feature.txt", ""),
+			).ExtendWithErrorHandler(android.FixtureExpectsAtLeastOneErrorMatchingPattern(tc.error)).RunTestWithBp(t,
+				`android_app_import { name: "foo", apk: "prebuilts/apk/app.apk", `+tc.props+` package_splits: `+tc.splits+`, }`)
+		})
+	}
+}

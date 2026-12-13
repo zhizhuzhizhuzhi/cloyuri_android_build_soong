@@ -515,6 +515,7 @@ func (a *AndroidAppImport) PrepareAndroidMKProviderInfo(config android.Config) *
 	if len(a.dexpreopter.builtInstalled) > 0 {
 		info.PrimaryInfo.SetString("LOCAL_SOONG_BUILT_INSTALLED", a.dexpreopter.builtInstalled)
 	}
+	info.PrimaryInfo.AddStrings("LOCAL_SOONG_BUILT_INSTALLED", a.splitApkBuiltInstalled...)
 	info.PrimaryInfo.AddStrings("LOCAL_INSTALLED_MODULE_STEM", a.installPath.Rel())
 	if Bool(a.properties.Export_package_resources) {
 		info.PrimaryInfo.SetPath("LOCAL_SOONG_RESOURCE_EXPORT_PACKAGE", a.outputFile)

@@ -46,10 +46,14 @@ func buildRuleForBootJarsPackageCheck(ctx android.ModuleContext, bootDexJarByMod
 	timestamp := android.PathForOutput(ctx, "boot-jars-package-check/stamp")
 
 	rule := android.NewRuleBuilder(pctx, ctx).SandboxDisabled()
-	rule.Command().BuiltTool("check_boot_jars").
+	cmd := rule.Command().BuiltTool("check_boot_jars").
 		Input(ctx.Config().HostToolPath(ctx, "dexdump")).
-		Input(android.PathForSource(ctx, "build/soong/scripts/check_boot_jars/package_allowed_list.txt")).
-		Inputs(bootDexJars).
+		Input(android.PathForSource(ctx, "build/soong/scripts/check_boot_jars/package_allowed_list.txt"))
+	// Device extensions are scoped to individual JARs and never change the platform list.
+	if list := ctx.Config().VendorConfig("boot_jar_check").String("device_packages"); list != "" {
+		cmd.FlagWithInput("--device-packages ", android.PathForSource(ctx, list))
+	}
+	cmd.Inputs(bootDexJars).
 		Text("&& touch").Output(timestamp)
 	rule.Build("boot_jars_package_check", "check boot jar packages")
 

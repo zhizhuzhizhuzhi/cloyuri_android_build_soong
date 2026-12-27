@@ -1,10 +1,11 @@
 #!/usr/bin/env python
 """Check boot jars.
 
-Usage: check_boot_jars.py <dexdump_path> <package_allow_list_file> <jar1> \
-<jar2> ...
+Usage: check_boot_jars.py <dexdump_path> <package_allow_list_file>
+       [--device-packages <file>] <jar1> <jar2> ...
 """
 import logging
+import os
 import re
 import subprocess
 import sys
@@ -35,14 +36,30 @@ def LoadAllowList(filename):
         return False
     return True
 
-def CheckDexJar(dexdump_path, allow_list_path, jar):
+def LoadDevicePackages(filename, jars):
+    """Read exact (JAR basename, package) pairs. Never apply a device regex globally."""
+    names = [os.path.basename(path) for path in jars]
+    packages = {}
+    with open(filename, encoding='utf-8') as source:
+        for line_no, line in enumerate(source, 1):
+            line = line.partition('#')[0].strip()
+            if not line:
+                continue
+            fields = line.split()
+            if (len(fields) != 2 or not re.fullmatch(r'[\w.+-]+\.jar', fields[0])
+                    or names.count(fields[0]) != 1
+                    or not re.fullmatch(r'[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)+', fields[1])
+                    or fields[1] in packages.get(fields[0], ())):
+                raise ValueError(f'{filename}:{line_no}: invalid or ambiguous JAR package')
+            packages.setdefault(fields[0], set()).add(fields[1])
+    return packages
+
+
+def CheckDexJar(dexdump_path, allow_list_path, jar, additional_packages=()):
     """Check a dex jar file."""
     # Use dexdump to generate the XML representation of the dex jar file.
-    p = subprocess.Popen(
-        args='%s -l xml %s' % (dexdump_path, jar),
-        stdout=subprocess.PIPE,
-        shell=True)
-    stdout, _ = p.communicate()
+    p = subprocess.run([dexdump_path, '-l', 'xml', jar], stdout=subprocess.PIPE)
+    stdout = p.stdout
     if p.returncode != 0:
         return False
 
@@ -57,7 +74,8 @@ def CheckDexJar(dexdump_path, allow_list_path, jar):
     for package_elt in root.iterfind('package'):
         packages += 1
         package_name = package_elt.get('name')
-        if not package_name or not allow_list_re.match(package_name):
+        if not package_name or not (allow_list_re.fullmatch(package_name)
+                                     or package_name in additional_packages):
             # Report the name of a class in the package as it is easier to
             # navigate to the source of a concrete class than to a package
             # which is often required to investigate this failure.
@@ -87,9 +105,23 @@ def main(argv):
     if not LoadAllowList(allow_list_path):
         return 1
 
+    jars = argv[2:]
+    extra = {}
+    if jars[0] == '--device-packages':
+        if len(jars) < 3:
+            print(__doc__, file=sys.stderr)
+            return 1
+        try:
+            extra = LoadDevicePackages(jars[1], jars[2:])
+        except (ValueError, OSError) as error:
+            print(error, file=sys.stderr)
+            return 1
+        jars = jars[2:]
+
     passed = True
-    for jar in argv[2:]:
-        if not CheckDexJar(dexdump_path, allow_list_path, jar):
+    for jar in jars:
+        if not CheckDexJar(dexdump_path, allow_list_path, jar,
+                           extra.get(os.path.basename(jar), ())):
             passed = False
     if not passed:
         return 1

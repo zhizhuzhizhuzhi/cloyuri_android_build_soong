@@ -406,10 +406,11 @@ func (f *filesystemCreator) createInternalModules(ctx android.LoadHookContext) {
 	}
 
 	var superImageSubpartitions []string
-	if buildingSuperImage(partitionVars) {
+	useMakeSuper := ctx.Config().VendorConfig("cloyuri_build").Bool("make_super_image")
+	if !useMakeSuper && buildingSuperImage(partitionVars) {
 		superImageSubpartitions = createSuperImage(ctx, validPartitions, partitionVars, systemOtherImageName)
 		f.properties.Super_image = ":" + generatedModuleNameForPartition(ctx.Config(), "super")
-	} else if partitionVars.ProductUseDynamicPartitions {
+	} else if !useMakeSuper && partitionVars.ProductUseDynamicPartitions {
 		createSuperImage(ctx, validPartitions, partitionVars, systemOtherImageName)
 	}
 
@@ -579,7 +580,8 @@ func (f *filesystemCreator) createDeviceModule(
 	infoPartitionProps := &filesystem.PartitionNameProperties{}
 	if f.properties.Super_image != "" {
 		partitionProps.Super_partition_name = proptools.StringPtr(generatedModuleNameForPartition(ctx.Config(), "super"))
-	} else if partitionVars.ProductUseDynamicPartitions {
+	} else if partitionVars.ProductUseDynamicPartitions &&
+		!ctx.Config().VendorConfig("cloyuri_build").Bool("make_super_image") {
 		infoPartitionProps.Super_partition_name = proptools.StringPtr(generatedModuleNameForPartition(ctx.Config(), "super"))
 	}
 	if modName := partitions.nameForType("system"); modName != "" && !android.InList("system", superImageSubPartitions) {

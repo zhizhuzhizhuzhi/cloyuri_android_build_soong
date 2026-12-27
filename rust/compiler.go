@@ -487,6 +487,10 @@ func CommonDefaultFlags(ctx android.ModuleContext, toolchain config.Toolchain, f
 		)
 	}
 	if ctx.Device() {
+		// Match the device C/C++ file prefix for generated Rust sources.
+		if ctx.Config().VendorConfig("reproducible_build").Bool("map_output_paths") {
+			flags.RustFlags = append(flags.RustFlags, "--remap-path-prefix="+ctx.Config().OutDir()+"=out")
+		}
 		flags.LinkFlags = flags.LinkFlags.AppendNoDeps(cc.XomFlags(ctx)...)
 	}
 	return flags

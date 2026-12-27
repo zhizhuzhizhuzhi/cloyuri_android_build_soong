@@ -1120,3 +1120,36 @@ func TestAndroidAppImport_InvalidSplits(t *testing.T) {
 		})
 	}
 }
+
+func TestAndroidAppImport_CompressedDexPin(t *testing.T) {
+	t.Parallel()
+	pin := strings.Repeat("a5", 32)
+	props := `preprocessed: true, privileged: true, compressed_dex_apk_sha256: "` + pin + `",`
+	module := func(props string) string {
+		return `android_app_import { name: "foo", apk: "prebuilts/apk/app.apk", ` + props + ` }`
+	}
+	result := PrepareForTestWithJavaDefaultModules.RunTestWithBp(t, module(props))
+	variant := result.ModuleForTests(t, "foo", "android_common")
+	validation := variant.Output("validated-prebuilt/check.stamp").BuildParams
+	android.AssertStringEquals(t, "validation arguments",
+		"--privileged --uncompress-priv-app-dex --compressed-dex-apk-sha256 "+pin+" --preprocessed",
+		validation.Args["extraArgs"])
+	if variant.Output("foo.apk").BuildParams.Validation == nil {
+		t.Error("missing prebuilt validation")
+	}
+
+	for _, tc := range []struct{ name, props, pattern string }{
+		{"invalidHex", strings.Replace(props, pin, strings.Repeat("g", 64), 1), "64 hexadecimal digits"},
+		{"truncated", strings.Replace(props, pin, "aa", 1), "64 hexadecimal digits"},
+		{"reprocessed", strings.Replace(props, "preprocessed:", "presigned:", 1), "requires a privileged preprocessed APK"},
+		{"unprivileged", strings.Replace(props, "privileged: true", "privileged: false", 1), "requires a privileged preprocessed APK"},
+		{"skipped", props + ` skip_preprocessed_apk_checks: true,`, "incompatible with skipped checks"},
+		{"splits", props + ` package_splits: ["prebuilts/apk/app.apk"],`, "incompatible with skipped checks"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			PrepareForTestWithJavaDefaultModules.
+				ExtendWithErrorHandler(android.FixtureExpectsAtLeastOneErrorMatchingPattern(tc.pattern)).
+				RunTestWithBp(t, module(tc.props))
+		})
+	}
+}

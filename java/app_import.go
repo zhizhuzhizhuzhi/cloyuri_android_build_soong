@@ -17,6 +17,7 @@ package java
 // This file contains the module implementations for android_app_import and android_test_import.
 
 import (
+	"encoding/hex"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -183,6 +184,10 @@ type AndroidAppImportProperties struct {
 	// Whether or not to skip checking the preprocessed apk for proper alignment and uncompressed
 	// JNI libs and dex files. Default is false
 	Skip_preprocessed_apk_checks *bool
+
+	// SHA-256 of a privileged preprocessed APK whose original signature
+	// requires preserving compressed DEX. Alignment and JNI checks still apply.
+	Compressed_dex_apk_sha256 *string
 
 	// Name of the source soong module that gets shadowed by this prebuilt
 	// If unspecified, follows the naming convention that the source module of
@@ -434,6 +439,22 @@ func (a *AndroidAppImport) generateAndroidBuildActions(ctx android.ModuleContext
 		ctx.ModuleErrorf("One and only one of certficate, presigned (implied by preprocessed), and default_dev_cert properties must be set")
 	}
 
+	if pin := a.properties.Compressed_dex_apk_sha256; pin != nil {
+		const property = "compressed_dex_apk_sha256"
+		if !a.Privileged() || !a.properties.Preprocessed.GetOrDefault(ctx, false) || !ctx.Config().UncompressPrivAppDex() {
+			ctx.PropertyErrorf(property, "requires a privileged preprocessed APK with uncompressed DEX policy")
+			return
+		}
+		if Bool(a.properties.Skip_preprocessed_apk_checks) || len(a.properties.Package_splits) != 0 {
+			ctx.PropertyErrorf(property, "incompatible with skipped checks or split APKs")
+			return
+		}
+		if _, err := hex.DecodeString(*pin); len(*pin) != 64 || err != nil {
+			ctx.PropertyErrorf(property, "expected a SHA-256 digest as 64 hexadecimal digits")
+			return
+		}
+	}
+
 	if len(a.properties.Package_splits) > 0 {
 		if !a.properties.Preprocessed.GetOrDefault(ctx, false) {
 			ctx.PropertyErrorf("package_splits", "requires preprocessed: true")
@@ -628,6 +649,9 @@ func (a *AndroidAppImport) validatePresignedApkWithStamp(ctx android.ModuleConte
 		if ctx.Config().UncompressPrivAppDex() {
 			extraArgs = append(extraArgs, "--uncompress-priv-app-dex")
 		}
+	}
+	if pin := a.properties.Compressed_dex_apk_sha256; pin != nil {
+		extraArgs = append(extraArgs, "--compressed-dex-apk-sha256", strings.ToLower(*pin))
 	}
 	if proptools.Bool(a.properties.Skip_preprocessed_apk_checks) {
 		extraArgs = append(extraArgs, "--skip-preprocessed-apk-checks")

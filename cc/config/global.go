@@ -602,7 +602,13 @@ func init() {
 	})
 
 	pctx.VariableFunc("DeviceGlobalCflags", func(ctx android.PackageVarContext) string {
-		return strings.Join(deviceGlobalCflags, " ")
+		flags := strings.Join(deviceGlobalCflags, " ")
+		// Generated headers and sources can carry the absolute output directory
+		// into DWARF and __FILE__. LLD hashes the debug sections before stripping.
+		if ctx.Config().VendorConfig("reproducible_build").Bool("map_output_paths") {
+			flags += " -ffile-prefix-map=" + ctx.Config().OutDir() + "/=out/"
+		}
+		return flags
 	})
 
 	pctx.VariableFunc("NoOverrideGlobalCflags", func(ctx android.PackageVarContext) string {

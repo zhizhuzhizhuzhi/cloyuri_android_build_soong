@@ -2,6 +2,7 @@
 
 import subprocess
 import argparse
+import hashlib
 import re
 import sys
 import zipfile
@@ -21,6 +22,21 @@ def check_target_sdk_less_than_30(args):
     if targetSdkVersion is None or targetSdkVersion >= 30:
         sys.exit(args.apk + ": Prebuilt, presigned apks with targetSdkVersion >= 30 (or a codename targetSdkVersion) must set preprocessed: true in the Android.bp definition (because they must be signed with signature v2, and the build system would wreck that signature otherwise)")
 
+def check_compressed_dex_pin(args):
+    pin = args.compressed_dex_apk_sha256
+    if pin is None:
+        return
+    if (not args.preprocessed or not args.privileged or not args.uncompress_priv_app_dex
+            or args.skip_preprocessed_apk_checks):
+        sys.exit(args.apk + ': Invalid compressed DEX policy')
+    digest = hashlib.sha256()
+    with open(args.apk, 'rb') as apk:
+        for block in iter(lambda: apk.read(1024 * 1024), b''):
+            digest.update(block)
+    if pin != digest.hexdigest():
+        sys.exit(args.apk + ': Preprocessed APK differs from pinned SHA-256')
+
+
 def has_preprocessed_issues(args, *, fail=False):
     if not args.zipalign:
         sys.exit('--zipalign is required')
@@ -30,6 +46,7 @@ def has_preprocessed_issues(args, *, fail=False):
             sys.exit(args.apk + ': Improper zip alignment')
         return True
 
+    compressed_dex = False
     with zipfile.ZipFile(args.apk) as zf:
         for info in zf.infolist():
             if info.filename.startswith('lib/') and info.filename.endswith('.so') and info.compress_type != zipfile.ZIP_STORED:
@@ -39,9 +56,14 @@ def has_preprocessed_issues(args, *, fail=False):
             # It's ok for non-privileged apps to have compressed dex files
             if args.privileged and args.uncompress_priv_app_dex:
                 if info.filename.endswith('.dex') and info.compress_type != zipfile.ZIP_STORED:
+                    compressed_dex = True
+                    if args.compressed_dex_apk_sha256 is not None:
+                        continue
                     if fail:
                         sys.exit(args.apk + ': Contains compressed dex files and is privileged')
                     return True
+    if args.compressed_dex_apk_sha256 is not None and not compressed_dex:
+        sys.exit(args.apk + ': APK no longer needs the compressed DEX exception')
     return False
 
 
@@ -56,10 +78,12 @@ def main():
     parser.add_argument('--skip-preprocessed-apk-checks', action = 'store_true', help = "the value of the soong property with the same name")
     parser.add_argument('--preprocessed', action = 'store_true', help = "the value of the soong property with the same name")
     parser.add_argument('--privileged', action = 'store_true', help = "the value of the soong property with the same name")
+    parser.add_argument('--compressed-dex-apk-sha256', help='Expected hash of a signed APK with compressed DEX')
     parser.add_argument('--uncompress-priv-app-dex', action = 'store_true', help = "the value of the product variable with the same name")
     parser.add_argument('apk', help = "the apk to check")
     parser.add_argument('stampfile', help = "a file to touch if successful")
     args = parser.parse_args()
+    check_compressed_dex_pin(args)
 
     if not args.preprocessed:
         check_target_sdk_less_than_30(args)

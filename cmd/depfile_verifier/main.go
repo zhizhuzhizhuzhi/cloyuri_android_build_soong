@@ -89,9 +89,13 @@ func main() {
 	hasFailures := false
 	for _, input := range inputs {
 		if checkSuffixOnly != nil && *checkSuffixOnly {
+			// Rust may emit a relative depfile entry for an absolute declared output.
+			absoluteInput, absErr := filepath.Abs(input)
 			found := false
 			for _, expectedFile := range fileListLines {
-				if strings.HasSuffix(input, expectedFile) {
+				if strings.HasSuffix(input, expectedFile) ||
+					(absErr == nil && filepath.IsAbs(expectedFile) &&
+						absoluteInput == filepath.Clean(expectedFile)) {
 					found = true
 					break
 				}

@@ -1653,9 +1653,12 @@ func AndroidAppFactory() android.Module {
 		a.dexProperties.Optimize.OptimizeByDefault = ctx.Config().EnableAppOptimizationByDefault()
 
 		characteristics := ctx.Config().ProductAAPTCharacteristics()
-		if characteristics == "default" || characteristics == "" {
+		// A product family with a single resource selection can ask AAPT to
+		// link that selection directly, including when there are no matching
+		// values. All other products retain the generated overlay path.
+		inline := ctx.Config().VendorConfig("android_resources").String("inline_product_characteristics")
+		if characteristics == "default" || characteristics == "" || characteristics == inline {
 			module.appProperties.Generate_product_characteristics_rro = nil
-			// no need to create RRO
 			return
 		}
 
